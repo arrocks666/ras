@@ -1,4 +1,3 @@
-
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
 import type { Order } from "./OrderContext";
@@ -62,9 +61,10 @@ export async function generateInvoice(
         ? `<div class="variant">${escapeHtml(item.variant)}</div>`
         : "";
 
-      const image = item.image
+      const imageSrc = item.imageThumb || item.image;
+      const image = imageSrc
         ? `<img class="product-image"
-            src="${escapeHtml(imgSrc(item.image))}"
+            src="${escapeHtml(imgSrc(imageSrc))}"
             crossorigin="anonymous"
             alt="${title}" />`
         : `<div class="product-placeholder">🎁</div>`;

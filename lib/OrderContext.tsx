@@ -28,7 +28,7 @@ export type OrderStatus =
 export type OrderItem = {
   productId: string; colorId: string; colorLabel?: string; size?: string;
   quantity: number; price: number; costPrice?: number; title?: string;
-  image?: string; adminPhoto?: string; isLive?: boolean; variant?: string;
+  image?: string; imageThumb?: string; adminPhoto?: string; isLive?: boolean; variant?: string;
 };
 
 export type OrderPayment = {

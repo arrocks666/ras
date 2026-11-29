@@ -25,6 +25,7 @@ type ManualItem = {
   price: number;
   quantity: number;
   image: string;
+  imageThumb?: string;
   variant: string;
 };
 
@@ -62,6 +63,50 @@ async function generateUniqueOrderId(): Promise<string> {
   return String(Math.floor(100000 + Math.random() * 900000));
 }
 
+/**
+ * Builds a small JPEG (data URL, ~10–15 KB) from a local file.
+ * It is stored inside the order document as a backup, so the order picture
+ * still shows if the image host ever goes down.
+ */
+async function makeThumbnail(file: File, max = 400, quality = 0.7): Promise<string | undefined> {
+  try {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error("Could not read file"));
+      reader.readAsDataURL(file);
+    });
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error("Could not decode image"));
+      image.src = dataUrl;
+    });
+
+    const scale = Math.min(1, max / Math.max(img.width || 1, img.height || 1));
+    const w = Math.max(1, Math.round((img.width || max) * scale));
+    const h = Math.max(1, Math.round((img.height || max) * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return undefined;
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const out = canvas.toDataURL("image/jpeg", quality);
+    // Safety net: never blow up the order document (Firestore limit is 1 MiB).
+    if (out.length > 60_000) return undefined;
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
 export default function NewAdminOrderPage() {
   const router = useRouter();
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
@@ -74,7 +119,7 @@ export default function NewAdminOrderPage() {
   const [payment, setPayment] = useState("cod");
   const [notes, setNotes] = useState("");
   const [shipping, setShipping] = useState(0);
-  const [items, setItems] = useState<ManualItem[]>([{ title: "", price: 0, quantity: 1, image: "", variant: "" }]);
+  const [items, setItems] = useState<ManualItem[]>([{ title: "", price: 0, quantity: 1, image: "", imageThumb: "", variant: "" }]);
   const [selectedServices, setSelectedServices] = useState<OrderService[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,7 +158,7 @@ export default function NewAdminOrderPage() {
   const total = subtotal + (shipping || 0) + servicesTotal;
 
   const updateItem = (idx: number, patch: Partial<ManualItem>) => setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
-  const addItem = () => setItems((prev) => [...prev, { title: "", price: 0, quantity: 1, image: "", variant: "" }]);
+  const addItem = () => setItems((prev) => [...prev, { title: "", price: 0, quantity: 1, image: "", imageThumb: "", variant: "" }]);
   const removeItem = (idx: number) => setItems((prev) => prev.filter((_, i) => i !== idx));
   const toggleService = (service: OrderService) => setSelectedServices((prev) => prev.find((s) => s.id === service.id) ? prev.filter((s) => s.id !== service.id) : [...prev, service]);
 
@@ -168,11 +213,19 @@ export default function NewAdminOrderPage() {
       const isJpeg = file.type === "image/jpeg" || file.type === "image/jpg";
       const isSmall = file.size < 500 * 1024;
       if (!isJpeg || !isSmall) { const { resizeImage } = await import("@/lib/resizeImage"); finalFile = await resizeImage(file, 1600, 0.85); }
+
+      // Backup copy kept inside the order document (~10–15 KB, never depends on any host).
+      const thumb = await makeThumbnail(finalFile, 400, 0.7);
+
       const fd = new FormData(); fd.append("image", finalFile);
       const res = await fetch("/api/admin/upload", { method: "POST", body: fd });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Upload failed");
-      updateItem(idx, { image: data.url });
+      if (!res.ok) {
+        // Upload failed — keep the thumbnail so the order still has the picture.
+        if (thumb) { updateItem(idx, { imageThumb: thumb }); alert("Image host is unavailable right now.\n\nThe picture is stored inside the order, but without a link."); return; }
+        throw new Error(data.error || "Upload failed");
+      }
+      updateItem(idx, { image: data.url, imageThumb: thumb });
     } catch (err: any) { alert("Upload failed.\n\n" + (err?.message || "Unknown error")); }
     finally { setUploadingIndex(null); e.target.value = ""; }
   };
@@ -197,7 +250,7 @@ export default function NewAdminOrderPage() {
   };
 
   const addProductFromImageSearch = (p: LiveProduct) => {
-    setItems((prev) => [...prev, { title: p.title, price: p.price, quantity: 1, image: p.image, variant: "" }]);
+    setItems((prev) => [...prev, { title: p.title, price: p.price, quantity: 1, image: p.image, imageThumb: "", variant: "" }]);
   };
 
   useEffect(() => { return () => { if (imageSearchPollRef.current) clearInterval(imageSearchPollRef.current); }; }, []);
@@ -217,7 +270,10 @@ export default function NewAdminOrderPage() {
       const mappedItems = items.map((it) => {
         const base: Record<string, unknown> = { productId: `manual-${it.title.slice(0, 20)}`, colorId: "default", quantity: it.quantity, price: it.price, title: it.title, isLive: false };
         const img = (it.image ?? "").trim(); const vr = (it.variant ?? "").trim();
-        if (img) base.image = img; if (vr) base.variant = vr; return base;
+        if (img) base.image = img;
+        if (it.imageThumb) base.imageThumb = it.imageThumb;
+        if (vr) base.variant = vr;
+        return base;
       });
       const orderDoc: Record<string, unknown> = {
         id: orderId, userId: foundUser?.uid ?? "admin-manual", userPhone: phone.trim(),
@@ -346,8 +402,8 @@ export default function NewAdminOrderPage() {
                   <div className="flex gap-3">
                     <div className="flex-shrink-0">
                       <input type="file" accept="image/*" id={`item-photo-${idx}`} className="sr-only" onChange={(e) => handleUploadPhoto(idx, e)} disabled={uploadingIndex === idx} />
-                      <label htmlFor={`item-photo-${idx}`} className={`relative flex h-20 w-20 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border-2 border-dashed transition ${item.image ? "border-green-400 bg-white" : "border-[#FAD4DD] bg-white hover:border-[#E8546B]"}`}>
-                        {uploadingIndex === idx ? <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#E8546B] border-t-transparent" /> : item.image ? <img src={item.image} alt="" className="h-full w-full object-cover" /> : <><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#A88F92]"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg><span className="mt-1 text-[9px] text-[#A88F92]">Photo</span></>}
+                      <label htmlFor={`item-photo-${idx}`} className={`relative flex h-20 w-20 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border-2 border-dashed transition ${item.image || item.imageThumb ? "border-green-400 bg-white" : "border-[#FAD4DD] bg-white hover:border-[#E8546B]"}`}>
+                        {uploadingIndex === idx ? <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#E8546B] border-t-transparent" /> : (item.image || item.imageThumb) ? <img src={item.image || item.imageThumb} alt="" className="h-full w-full object-cover" /> : <><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#A88F92]"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg><span className="mt-1 text-[9px] text-[#A88F92]">Photo</span></>}
                       </label>
                     </div>
                     <div className="flex-1">

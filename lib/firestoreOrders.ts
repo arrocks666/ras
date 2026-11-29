@@ -32,6 +32,8 @@ export type OrderItem = {
   costPrice?: number;
   title?: string;
   image?: string;
+  /** Small inline JPEG (data URL, ~10–15 KB) used when `image` stops loading. */
+  imageThumb?: string;
   isLive?: boolean;
 };
 
