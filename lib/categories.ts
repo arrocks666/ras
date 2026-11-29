@@ -43,7 +43,7 @@ export const CATEGORIES: Category[] = [
       { name: "Shorts", slug: "mens-shorts", image: U("photo-1591195853828-11db59a44f6b") },
       { name: "Jackets & Hoodies", slug: "jackets", image: U("photo-1551028719-00167b16eac5") },
       { name: "Sneakers", slug: "mens-sneakers", image: U("photo-1549298916-b41d501d3772") },
-      { name: "Formal Shoes", slug: "mens-formal-shoes", image: U("photo-1614252369475-531eba835eb1") },
+      { name: "Formal Shoes", slug: "mens-formal-shoes", image: U("photo-1552422554-0d5af0c79fc6") },
     ],
   },
   {
@@ -108,7 +108,7 @@ export const CATEGORIES: Category[] = [
       { name: "Sandals", slug: "sandals", image: U("photo-1603487742131-4160ec999306") },
       { name: "Slippers", slug: "slippers", image: U("photo-1603487742131-4160ec999306") },
       { name: "Boots", slug: "boots", image: U("photo-1608256246200-53e635b5b65f") },
-      { name: "Formal Shoes", slug: "formal-shoes", image: U("photo-1614252369475-531eba835eb1") },
+      { name: "Formal Shoes", slug: "formal-shoes", image: U("photo-1552422554-0d5af0c79fc6") },
     ],
   },
   {
@@ -123,7 +123,7 @@ export const CATEGORIES: Category[] = [
       { name: "Bedding", slug: "bedding", image: U("photo-1522771739844-6a9f6d5f14af") },
       { name: "Lighting", slug: "lighting", image: U("photo-1524484485831-a92ffc0de03f") },
       { name: "Kitchen Tools", slug: "kitchen-tools", image: U("photo-1556910103-1c02745aae4d") },
-      { name: "Dinnerware", slug: "dinnerware", image: U("photo-1603199506016-51bdb8e5e24a") },
+      { name: "Dinnerware", slug: "dinnerware", image: U("photo-1631008789162-950869f41805") },
     ],
   },
   {
@@ -136,9 +136,10 @@ export const CATEGORIES: Category[] = [
       { name: "Phone Accessories", slug: "phone-accessories", image: U("photo-1511707171634-5f897ff02aa9") },
       { name: "Smart Watches", slug: "smart-watches", image: U("photo-1523275335684-37898b6baf30") },
       { name: "Chargers & Cables", slug: "chargers", image: U("photo-1583863788434-e58a36330cf0") },
-      { name: "Power Banks", slug: "power-banks", image: U("photo-1609592806596-b43bada2f4b8") },
+      { name: "Power Banks", slug: "power-banks", image: U("photo-1566554738544-d962991c3fee") },
       { name: "Bluetooth Speakers", slug: "speakers", image: U("photo-1608043152269-423dbba4e7e1") },
       { name: "Phone Cases", slug: "phone-cases", image: U("photo-1601593346740-925612772716") },
+      { name: "Cameras", slug: "cameras", image: U("photo-1502982720700-bfff97f2ecac") },
     ],
   },
   {

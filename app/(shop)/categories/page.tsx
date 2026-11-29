@@ -109,7 +109,7 @@ export default function CategoriesPage() {
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#E8546B" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
               </Link>
               <div className="bg-[#FFF6F6]/50 p-4 grid grid-cols-2 gap-3">
-                {cat.subcategories.slice(0, 6).map((sub) => (
+                {cat.subcategories.slice(0, 8).map((sub) => (
                   <Link key={sub.slug} href={`/search?category=${cat.id}&subcategory=${sub.slug}`} className="text-[12px] font-medium text-[#6B5558] hover:text-[#E8546B] truncate">{sub.name}</Link>
                 ))}
               </div>
