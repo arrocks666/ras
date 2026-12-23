@@ -1,5 +1,6 @@
 // app/api/chat/route.ts
 import { NextResponse } from "next/server";
+import { createHash } from "crypto";
 import { buildSystemPrompt } from "@/lib/chatPrompt";
 import {
   chatToolDefinitions,
@@ -7,6 +8,11 @@ import {
   runChatTool,
   type ChatProduct,
 } from "@/lib/chatTools";
+import {
+  getClientInfo,
+  recordChatTurn,
+  resolveChatUser,
+} from "@/lib/chatLog";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -45,6 +51,15 @@ function dedupeProducts(list: ChatProduct[]): ChatProduct[] {
   return out;
 }
 
+function cleanSessionId(value: unknown, fallbackSeed: string): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (/^[A-Za-z0-9_-]{8,64}$/.test(raw)) return raw;
+  return (
+    "s_" +
+    createHash("sha1").update(fallbackSeed).digest("hex").slice(0, 24)
+  );
+}
+
 export async function POST(req: Request) {
   try {
     const apiKey = process.env.DEEPSEEK_API_KEY;
@@ -56,7 +71,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const client = getClientInfo(req);
+    const ip = client.ip;
     if (!allowRate(ip)) {
       return NextResponse.json({ error: "Too many messages. Please wait a minute and try again." }, { status: 429 });
     }
@@ -74,15 +90,24 @@ export async function POST(req: Request) {
       .slice(-12)
       .map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }));
 
-    if (!safeMessages.some((m) => m.role === "user")) {
+    const lastUserMessage = [...safeMessages].reverse().find((m) => m.role === "user");
+    if (!lastUserMessage) {
       return NextResponse.json({ error: "No message provided" }, { status: 400 });
     }
+
+    const sessionId = cleanSessionId(
+      body?.sessionId,
+      `${ip}|${client.userAgent}`
+    );
+    const page = typeof body?.page === "string" ? body.page.slice(0, 200) : "";
+    const chatUser = await resolveChatUser(body?.idToken);
 
     const settings = await loadStoreSettingsForChat();
     const systemPrompt = buildSystemPrompt(settings);
 
     const apiMessages: any[] = [{ role: "system", content: systemPrompt }, ...safeMessages];
     const collectedProducts: ChatProduct[] = [];
+    let finalReply = "";
 
     for (let round = 0; round < 4; round++) {
       const res = await fetch(DEEPSEEK_URL, {
@@ -115,10 +140,10 @@ export async function POST(req: Request) {
       const toolCalls: any[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
 
       if (toolCalls.length === 0) {
-        const reply =
+        finalReply =
           String(msg.content || "").trim() ||
           "Sorry, I couldn't answer that right now. Please message us on WhatsApp for quick help.";
-        return NextResponse.json({ reply, products: dedupeProducts(collectedProducts) });
+        break;
       }
 
       apiMessages.push({ role: "assistant", content: msg.content || "", tool_calls: toolCalls });
@@ -141,10 +166,25 @@ export async function POST(req: Request) {
       }
     }
 
-    return NextResponse.json({
-      reply: "Sorry, I'm having trouble with that question. Please message us on WhatsApp and our team will help you right away.",
-      products: dedupeProducts(collectedProducts),
+    if (!finalReply) {
+      finalReply =
+        "Sorry, I'm having trouble with that question. Please message us on WhatsApp and our team will help you right away.";
+    }
+
+    const products = dedupeProducts(collectedProducts);
+
+    // Save the conversation so the Control Room can review it.
+    await recordChatTurn({
+      sessionId,
+      page,
+      user: chatUser,
+      userMessage: lastUserMessage.content,
+      assistantMessage: finalReply,
+      productIds: products.map((p) => p.id),
+      client,
     });
+
+    return NextResponse.json({ reply: finalReply, products });
   } catch (err: any) {
     console.error("[chat] route error:", err);
     return NextResponse.json(

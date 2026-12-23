@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCart } from "@/lib/CartContext";
 import { useWishlist } from "@/lib/WishlistContext";
+import AssistantAvatar from "@/components/AssistantAvatar";
 
 function Crown({ className = "" }: { className?: string }) {
   return (
@@ -67,7 +68,17 @@ export default function MobileHeader() {
         </Link>
 
         {/* RIGHT: actions */}
-        <div className="flex flex-shrink-0 items-center gap-3">
+        <div className="flex flex-shrink-0 items-center gap-2.5">
+          <button
+            onClick={() => window.dispatchEvent(new Event("open-assistant-chat"))}
+            aria-label="Chat with RA's Assistant"
+            className="relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white shadow-[0_4px_10px_-4px_rgba(228,33,111,0.7)] ring-2 ring-[#FFB3CC] transition-transform active:scale-90"
+          >
+            <AssistantAvatar className="h-8 w-8 rounded-full" />
+            <span className="absolute -bottom-1 -right-1 rounded-full bg-[#E4216F] px-1 py-[1px] text-[6px] font-extrabold leading-none text-white ring-1 ring-white">
+              AI
+            </span>
+          </button>
           <Link href="/search" aria-label="Search" className="text-[#7A2440] transition-transform active:scale-90">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
               <circle cx="11" cy="11" r="7" />
@@ -143,6 +154,17 @@ export default function MobileHeader() {
                 <MenuItem href="/about" icon="ℹ️" label="About Us" onGo={() => setMenuOpen(false)} />
                 <MenuItem href="/contact" icon="📞" label="Contact" onGo={() => setMenuOpen(false)} />
                 <MenuItem href="/help" icon="❓" label="Help & Support" onGo={() => setMenuOpen(false)} />
+                <button
+                  onClick={() => {
+                    setMenuOpen(false);
+                    window.dispatchEvent(new Event("open-assistant-chat"));
+                  }}
+                  className="flex w-full items-center gap-3 border-b border-[#FBE3EC]/70 px-5 py-3.5 text-left text-[13px] font-semibold text-[#E4216F] active:bg-[#FFF7FA]"
+                >
+                  <span className="w-5 text-center text-[14px]">💬</span>
+                  Chat with RA&rsquo;s Assistant
+                  <span className="ml-auto rounded-full bg-[#FFE3EC] px-1.5 py-0.5 text-[8px] font-extrabold uppercase text-[#E4216F]">AI</span>
+                </button>
               </div>
             </div>
           </div>

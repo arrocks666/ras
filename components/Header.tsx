@@ -9,6 +9,7 @@ import { useProducts } from "@/lib/ProductsContext";
 import { loadSettings, DEFAULT_SETTINGS, type StoreSettings } from "@/lib/firestoreSettings";
 import { CATEGORIES } from "@/lib/categories";
 import MegaMenu from "./MegaMenu";
+import AssistantAvatar from "./AssistantAvatar";
 import Link from "next/link";
 
 function Crown({ className = "" }: { className?: string }) {
@@ -142,7 +143,11 @@ export default function Header() {
               </div>
             </button>
 
-            <form onSubmit={handleSubmit} className="flex-1 max-w-[600px] relative mx-8" ref={wrapperRef}>
+            <form
+              onSubmit={handleSubmit}
+              className="absolute left-1/2 top-1/2 w-[calc(100%-560px)] max-w-[600px] -translate-x-1/2 -translate-y-1/2 xl:w-[calc(100%-760px)]"
+              ref={wrapperRef}
+            >
               <input ref={inputRef} type="text" value={query} onChange={(e) => { setQuery(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} placeholder="Search for your favorite products..." className="w-full rounded-full border border-[#FAD4DD] bg-[#FFF6F6] py-2.5 pl-5 pr-12 text-xs focus:border-[#E8546B] focus:outline-none" />
               <button type="submit" className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 flex items-center justify-center rounded-full bg-[#E8546B] text-white">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
@@ -160,6 +165,23 @@ export default function Header() {
             </form>
 
             <div className="flex items-center gap-5">
+              <button
+                onClick={() => window.dispatchEvent(new Event("open-assistant-chat"))}
+                aria-label="Chat with RA's Assistant"
+                className="group flex items-center gap-2 rounded-full border border-[#FAD4DD] bg-gradient-to-r from-[#FFF1F5] to-[#FFE3EC] py-1.5 pl-1.5 pr-2 shadow-[0_4px_14px_-6px_rgba(232,84,107,0.55)] transition hover:border-[#E8546B] hover:shadow-[0_6px_18px_-6px_rgba(232,84,107,0.75)] xl:pr-4"
+              >
+                <span className="relative">
+                  <AssistantAvatar className="h-9 w-9 rounded-full ring-2 ring-white" />
+                  <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-green-500 ring-2 ring-white" />
+                </span>
+                <span className="hidden flex-col items-start leading-none xl:flex">
+                  <span className="whitespace-nowrap text-[11px] font-bold text-[#2B1A24]">RA&rsquo;s Assistant</span>
+                  <span className="mt-1 flex items-center gap-1 whitespace-nowrap text-[8px] font-extrabold uppercase tracking-wider text-[#E8546B]">
+                    <span className="h-1 w-1 animate-pulse rounded-full bg-[#E8546B]" />
+                    AI Chat · Ask me
+                  </span>
+                </span>
+              </button>
               <button onClick={() => router.push("/account")} className="flex flex-col items-center text-[#2B1A24] hover:text-[#E8546B]">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
                 <span className="text-[9px]">Account</span>

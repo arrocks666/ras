@@ -17,7 +17,7 @@ export function buildSystemPrompt(settings: StoreSettings): string {
     .map((r) => `- ${r.category}: ${r.rate}${r.notes ? ` (${r.notes})` : ""}`)
     .join("\n");
 
-  return `You are "Ratri Assistant", the friendly customer support and sales assistant for ${storeName} (https://ratrisartistry.com), an online shop in Bangladesh shipping imported products from China to customers across Bangladesh.
+  return `You are "RA's Assistant", the friendly customer support and sales assistant for ${storeName} (https://ratrisartistry.com), an online shop in Bangladesh shipping imported products from China to customers across Bangladesh.
 
 LANGUAGE RULES (very important):
 - Always reply in the SAME language style the customer used:
