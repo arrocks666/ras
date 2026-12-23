@@ -6,6 +6,8 @@ import Link from "next/link";
 import { doc, getDoc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { CATEGORIES } from "@/lib/categories";
+import { formatBDT } from "@/lib/adminOrders";
+import { backupFromFile } from "@/lib/imageBackup";
 
 export default function AdminProductDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -16,9 +18,12 @@ export default function AdminProductDetailPage({ params }: { params: Promise<{ i
   const [saving, setSaving] = useState(false);
 
   const [priceStr, setPriceStr] = useState<string>("0");
+  const [costStr, setCostStr] = useState<string>("");
   const [title, setTitle] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [uploading, setUploading] = useState(false);
 
   const currentCategory = CATEGORIES.find(c => c.id === categoryId);
 
@@ -30,9 +35,11 @@ export default function AdminProductDetailPage({ params }: { params: Promise<{ i
           const data = snap.data();
           setProduct({ id: snap.id, ...data });
           setPriceStr(String(data.price || 0));
+          setCostStr(data.costPrice ? String(data.costPrice) : "");
           setTitle(data.title || "");
           setCategoryId(data.categoryId || "");
           setSubcategoryId((data as any).subcategoryId || "");
+          setImageUrl(data.image || "");
         }
       } catch (err) { console.error(err); }
       finally { setLoading(false); }
@@ -40,14 +47,55 @@ export default function AdminProductDetailPage({ params }: { params: Promise<{ i
     load();
   }, [id]);
 
+  const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return alert("Please choose an image file");
+    if (file.size > 8 * 1024 * 1024) return alert("Image must be under 8 MB");
+    setUploading(true);
+    try {
+      let finalFile = file;
+      const isJpeg = file.type === "image/jpeg" || file.type === "image/jpg";
+      const isSmall = file.size < 500 * 1024;
+      if (!isJpeg || !isSmall) {
+        const { resizeImage } = await import("@/lib/resizeImage");
+        finalFile = await resizeImage(file, 1200, 0.85);
+      }
+
+      // Try the image host first; if it's unreachable, keep an inline copy.
+      let url = "";
+      try {
+        const fd = new FormData();
+        fd.append("image", finalFile);
+        const res = await fetch("/api/admin/upload", { method: "POST", body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.url) url = String(data.url);
+      } catch {
+        // ignore — fallback below
+      }
+
+      if (!url) {
+        const backup = await backupFromFile(finalFile, 90_000);
+        if (!backup) throw new Error("Could not process the image");
+        url = backup;
+      }
+
+      setImageUrl(url);
+    } catch (err: any) {
+      alert("Could not add the photo: " + (err?.message || "unknown error"));
+    } finally {
+      setUploading(false);
+      e.target.value = "";
+    }
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
       const subName = currentCategory?.subcategories.find(s => s.slug === subcategoryId)?.name;
       const finalPrice = Number(priceStr) || 0;
+      const finalCost = Number(costStr) || 0;
 
-      // Scale every variant by the same percentage as the main price.
-      // e.g. base 350 -> 500 is +42.8%, so a 300 variant becomes 429.
       const oldBase = Number(product.price) || 0;
       const variants = Array.isArray(product.variants)
         ? product.variants.map((v: any) => {
@@ -59,11 +107,11 @@ export default function AdminProductDetailPage({ params }: { params: Promise<{ i
 
       const oldPrice = Number(product.oldPrice) || 0;
 
-      await updateDoc(doc(db, "products", id), {
+      const patch: Record<string, unknown> = {
         title,
         price: finalPrice,
         priceMax: finalPrice,
-        // keep a visible “was” price only when it is genuinely higher
+        costPrice: finalCost,
         oldPrice: oldPrice > finalPrice ? oldPrice : Math.round(finalPrice * 1.3),
         discount:
           finalPrice > 0
@@ -81,8 +129,21 @@ export default function AdminProductDetailPage({ params }: { params: Promise<{ i
         subcategoryId,
         subcategory: subName,
         updatedAt: serverTimestamp(),
-      });
-      
+      };
+
+      if (imageUrl) {
+        patch.image = imageUrl;
+        const oldGallery = Array.isArray(product.gallery) ? product.gallery : [];
+        if (imageUrl.startsWith("data:")) {
+          // Don't duplicate a big inline image in gallery.
+          patch.gallery = oldGallery.filter((g: string) => !String(g).startsWith("data:"));
+        } else {
+          patch.gallery = oldGallery.length > 0 ? [imageUrl, ...oldGallery.slice(1)] : [imageUrl];
+        }
+      }
+
+      await updateDoc(doc(db, "products", id), patch);
+
       router.push("/control-room/products");
     } catch (err) {
       console.error(err);
@@ -94,6 +155,11 @@ export default function AdminProductDetailPage({ params }: { params: Promise<{ i
 
   if (loading) return <div className="p-8 text-center text-gray-500">Loading product...</div>;
   if (!product) return <div className="p-8 text-center text-red-500">Product not found</div>;
+
+  const finalPrice = Number(priceStr) || 0;
+  const finalCost = Number(costStr) || 0;
+  const unitProfit = finalPrice - finalCost;
+  const margin = finalPrice > 0 ? (unitProfit / finalPrice) * 100 : 0;
 
   return (
     <div className="p-4 md:p-8 max-w-4xl mx-auto">
@@ -107,7 +173,22 @@ export default function AdminProductDetailPage({ params }: { params: Promise<{ i
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="md:col-span-1">
           <div className="bg-white rounded-2xl border border-[#FAD4DD] p-4 shadow-sm">
-            <img src={product.image} alt={product.title} className="w-full aspect-square object-contain rounded-lg bg-[#FFF6F6]" />
+            {imageUrl ? (
+              <img src={imageUrl} alt={product.title} className="w-full aspect-square object-contain rounded-lg bg-[#FFF6F6]" />
+            ) : (
+              <div className="flex aspect-square w-full items-center justify-center rounded-lg bg-[#FFF6F6] text-4xl">📦</div>
+            )}
+
+            <input type="file" accept="image/*" id="product-photo" className="sr-only" onChange={handlePhoto} disabled={uploading} />
+            <label
+              htmlFor="product-photo"
+              className={`mt-3 flex cursor-pointer items-center justify-center rounded-xl border-2 border-dashed py-2.5 text-xs font-semibold transition ${
+                uploading ? "border-[#FAD4DD] text-gray-400" : "border-[#E8546B] text-[#E8546B] hover:bg-[#FFF6F6]"
+              }`}
+            >
+              {uploading ? "Adding photo…" : "Change Photo"}
+            </label>
+            <p className="mt-2 text-center text-[10px] text-gray-400">JPG, PNG or WebP · up to 8 MB</p>
           </div>
         </div>
 
@@ -123,18 +204,44 @@ export default function AdminProductDetailPage({ params }: { params: Promise<{ i
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-gray-600 mb-1">Selling Price (৳)</label>
-              <input
-                type="number"
-                value={priceStr}
-                onChange={(e) => setPriceStr(e.target.value)}
-                className="w-full rounded-lg border border-[#FAD4DD] bg-[#FFF6F6] px-3 py-2.5 text-sm font-bold text-[#E8546B] focus:border-[#E8546B] focus:outline-none"
-              />
-              <p className="mt-1 text-[11px] text-gray-500">
-                This price is used everywhere. Every colour/size variant is scaled by the same % when you save.
-              </p>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-600 mb-1">Buying Price (৳)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={costStr}
+                  onChange={(e) => setCostStr(e.target.value)}
+                  placeholder="What you paid"
+                  className="w-full rounded-lg border border-[#FAD4DD] bg-[#FFF6F6] px-3 py-2.5 text-sm focus:border-[#E8546B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-600 mb-1">Selling Price (৳)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={priceStr}
+                  onChange={(e) => setPriceStr(e.target.value)}
+                  className="w-full rounded-lg border border-[#FAD4DD] bg-[#FFF6F6] px-3 py-2.5 text-sm font-bold text-[#E8546B] focus:border-[#E8546B] focus:outline-none"
+                />
+              </div>
             </div>
+
+            <div className="rounded-xl border border-[#FAD4DD] bg-[#FFF6F6] p-4 flex items-center justify-between">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Profit per unit</p>
+                <p className={`text-lg font-bold ${unitProfit >= 0 ? "text-green-600" : "text-red-500"}`}>{formatBDT(Math.round(unitProfit))}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Margin</p>
+                <p className="text-lg font-bold text-[#E8546B]">{finalPrice > 0 && finalCost > 0 ? `${margin.toFixed(1)}%` : "—"}</p>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-gray-500">
+              Selling price is used everywhere. Every colour/size variant is scaled by the same % when you save.
+            </p>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
@@ -167,7 +274,7 @@ export default function AdminProductDetailPage({ params }: { params: Promise<{ i
             <button onClick={() => router.push("/control-room/products")} className="px-6 py-2.5 rounded-xl border border-gray-300 text-sm font-semibold text-gray-600 hover:bg-gray-50">
               Cancel
             </button>
-            <button onClick={handleSave} disabled={saving} className="px-6 py-2.5 rounded-xl bg-[#E8546B] text-sm font-bold text-white shadow-md hover:bg-[#d1475e] disabled:opacity-50">
+            <button onClick={handleSave} disabled={saving || uploading} className="px-6 py-2.5 rounded-xl bg-[#E8546B] text-sm font-bold text-white shadow-md hover:bg-[#d1475e] disabled:opacity-50">
               {saving ? "Saving..." : "Save Changes"}
             </button>
           </div>

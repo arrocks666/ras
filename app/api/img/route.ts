@@ -1,8 +1,8 @@
 // app/api/img/route.ts
-// Public image proxy for Chinese product pictures (1688 / alicdn / taobao).
-// Those CDNs refuse requests whose Referer is not 1688, so a browser can never
-// load the file directly. We fetch it server-side, validate it, and stream the
-// bytes back from our own origin with a long cache header.
+// Public image proxy for Chinese product pictures (1688 / alicdn / taobao / alibaba)
+// and imgbb. Those CDNs refuse requests whose Referer is not 1688, so a browser can
+// never load the file directly. We fetch it server-side, validate it, and stream
+// the bytes back from our own origin with a long cache header.
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,6 +16,8 @@ const ALLOWED_HOSTS = [
   "tmall.com",
   "alibaba.com",
   "aliexpress.com",
+  "ibb.co",
+  "imgbb.com",
 ];
 
 const MAX_BYTES = 8 * 1024 * 1024;

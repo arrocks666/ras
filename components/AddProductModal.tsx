@@ -14,16 +14,16 @@ type Props = {
 
 export default function AddProductModal({ open, product, onClose, onAdded }: Props) {
   const [categoryId, setCategoryId] = useState("");
-  const [subcategory, setSubcategory] = useState("");
+  const [subcategoryId, setSubcategoryId] = useState("");
   const [isTrending, setIsTrending] = useState(false);
-  const [inStock, setInStock] = useState(true); 
+  const [inStock, setInStock] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (open) {
       setCategoryId("");
-      setSubcategory("");
+      setSubcategoryId("");
       setIsTrending(false);
       setInStock(true);
       setError("");
@@ -33,10 +33,15 @@ export default function AddProductModal({ open, product, onClose, onAdded }: Pro
   if (!open || !product) return null;
 
   const selectedCategory = CATEGORIES.find((c) => c.id === categoryId);
+  const selectedSub = selectedCategory?.subcategories.find((s) => s.slug === subcategoryId);
 
   const handleAdd = async () => {
     if (!categoryId) {
       setError("Please select a category");
+      return;
+    }
+    if (!subcategoryId) {
+      setError("Please select a subcategory — products without one never appear in the shop's subcategory pages");
       return;
     }
     setSaving(true);
@@ -63,7 +68,14 @@ export default function AddProductModal({ open, product, onClose, onAdded }: Pro
       const res = await fetch("/api/admin/add-product", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product: finalProduct, categoryId, subcategory, isTrending, inStock }),
+        body: JSON.stringify({
+          product: finalProduct,
+          categoryId,
+          subcategoryId: selectedSub?.slug ?? "",
+          subcategory: selectedSub?.name ?? "",
+          isTrending,
+          inStock,
+        }),
       });
       if (!res.ok) {
         const data = await res.json();
@@ -95,7 +107,7 @@ export default function AddProductModal({ open, product, onClose, onAdded }: Pro
 
         <div className="mb-4">
           <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-[#6B5558]">Category *</label>
-          <select value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setSubcategory(""); }} className="w-full rounded-lg border border-[#FAD4DD] bg-[#FFF6F6] px-4 py-2.5 text-sm focus:border-[#E8546B] focus:outline-none">
+          <select value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setSubcategoryId(""); }} className="w-full rounded-lg border border-[#FAD4DD] bg-[#FFF6F6] px-4 py-2.5 text-sm focus:border-[#E8546B] focus:outline-none">
             <option value="">Select category...</option>
             {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}
           </select>
@@ -103,11 +115,11 @@ export default function AddProductModal({ open, product, onClose, onAdded }: Pro
 
         {selectedCategory && (
           <div className="mb-4">
-            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-[#6B5558]">Subcategory</label>
-            <select value={subcategory} onChange={(e) => setSubcategory(e.target.value)} className="w-full rounded-lg border border-[#FAD4DD] bg-[#FFF6F6] px-4 py-2.5 text-sm focus:border-[#E8546B] focus:outline-none">
-              <option value="">Any</option>
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-[#6B5558]">Subcategory *</label>
+            <select value={subcategoryId} onChange={(e) => setSubcategoryId(e.target.value)} className="w-full rounded-lg border border-[#FAD4DD] bg-[#FFF6F6] px-4 py-2.5 text-sm focus:border-[#E8546B] focus:outline-none">
+              <option value="">Select subcategory...</option>
               {selectedCategory.subcategories.map((s) => (
-                <option key={s.slug} value={s.name}>{s.name}</option>
+                <option key={s.slug} value={s.slug}>{s.name}</option>
               ))}
             </select>
           </div>

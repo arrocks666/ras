@@ -1,3 +1,5 @@
+import ChatWidget from "@/components/ChatWidget";
+
 export default function ShopLayout({
   children,
 }: {
@@ -8,6 +10,7 @@ export default function ShopLayout({
       <main className="flex-1 pb-24 md:pb-0">
         {children}
       </main>
+      <ChatWidget />
     </div>
   );
 }

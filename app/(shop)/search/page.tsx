@@ -8,6 +8,47 @@ import type { LiveProduct } from "@/lib/liveProduct";
 import Link from "next/link";
 import { CATEGORIES } from "@/lib/categories";
 
+const normKey = (v: unknown) =>
+  String(v ?? "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+
+const SUB_INDEX = CATEGORIES.flatMap((c) =>
+  c.subcategories.map((s) => ({ categoryId: c.id, slug: s.slug, name: s.name }))
+);
+
+/** Works out which category a product belongs to, even if only part of the data was saved. */
+function resolveCategoryId(p: any): string {
+  const direct = String(p?.categoryId || p?.category || "").toLowerCase().trim();
+  if (direct && CATEGORIES.some((c) => c.id === direct)) return direct;
+
+  for (const hint of [p?.subcategoryId, p?.subcategory, p?.category]) {
+    if (!hint) continue;
+    const asSlug = String(hint).toLowerCase().trim();
+    const asName = normKey(hint);
+    const hit =
+      SUB_INDEX.find((s) => s.slug === asSlug) ||
+      SUB_INDEX.find((s) => normKey(s.name) === asName);
+    if (hit) return hit.categoryId;
+  }
+  return direct;
+}
+
+function matchesSubcategory(p: any, param: string): boolean {
+  const slug = param.toLowerCase().trim();
+  const asName = normKey(param.replace(/-/g, " "));
+  const pSubId = String(p?.subcategoryId || "").toLowerCase().trim();
+  const pSubName = normKey(p?.subcategory || "");
+
+  if (pSubId && pSubId === slug) return true;
+  if (pSubName && (pSubName === asName || pSubName === slug)) return true;
+
+  const known = SUB_INDEX.find((s) => s.slug === slug);
+  if (known && pSubName && pSubName === normKey(known.name)) return true;
+
+  const title = String(p?.title || "").toLowerCase();
+  const desc = String(p?.description || "").toLowerCase();
+  return title.includes(asName) || desc.includes(asName);
+}
+
 function SearchContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -21,13 +62,19 @@ function SearchContent() {
   const [imageLoading, setImageLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  const [priceRange, setPriceRange] = useState<[number, number]>([100, 100000]);
+  const [priceRange, setPriceRange] = useState<[number, number]>([0, 100000]);
+  const [priceTouched, setPriceTouched] = useState(false);
   const [sortBy, setSortBy] = useState("default");
   const [availabilityFilter, setAvailabilityFilter] = useState<"all" | "in-stock" | "pre-order">("all");
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
   const activeCategory = CATEGORIES.find(c => c.id === categoryParam);
   const activeSubcategory = activeCategory?.subcategories.find(s => s.slug === subcategoryParam);
+
+  const updatePrice = (next: [number, number]) => {
+    setPriceRange(next);
+    setPriceTouched(true);
+  };
 
   useEffect(() => {
     if (!jobId) return;
@@ -72,41 +119,23 @@ function SearchContent() {
 
     let list = [...products];
 
-    // Filter by Category
+    // Filter by Category — resolves from categoryId, category name or the subcategory
     if (categoryParam) {
-      list = list.filter((p: any) => {
-        const pCat = String(p.categoryId || p.category || "").toLowerCase();
-        return pCat === categoryParam.toLowerCase();
-      });
+      const wanted = categoryParam.toLowerCase();
+      list = list.filter((p: any) => resolveCategoryId(p) === wanted);
     }
 
     // Filter by Text Search
     if (query) {
-      list = list.filter((p) => 
-        p.title.toLowerCase().includes(query) || 
+      list = list.filter((p) =>
+        p.title.toLowerCase().includes(query) ||
         (p.description && p.description.toLowerCase().includes(query))
       );
     }
 
-    // Filter by Subcategory (Highly forgiving)
+    // Filter by Subcategory (forgiving: slug, name, or a title/description hint)
     if (subcategoryParam) {
-      const subName = subcategoryParam.replace(/-/g, " ").toLowerCase();
-      list = list.filter((p: any) => {
-        const pSubId = String(p.subcategoryId || "").toLowerCase();
-        const pSubName = String(p.subcategory || "").toLowerCase();
-        const pTitle = p.title.toLowerCase();
-        const pDesc = (p.description || "").toLowerCase();
-        const pCat = String(p.categoryId || p.category || "").toLowerCase();
-
-        return (
-          pSubId === subcategoryParam.toLowerCase() ||
-          pSubName === subName || 
-          pSubName === subcategoryParam.toLowerCase() ||
-          pTitle.includes(subName) || 
-          pDesc.includes(subName) ||
-          pCat.includes(subName) 
-        );
-      });
+      list = list.filter((p: any) => matchesSubcategory(p, subcategoryParam));
     }
 
     // Filter by Availability
@@ -116,8 +145,10 @@ function SearchContent() {
       list = list.filter((p) => p.inStock === false);
     }
 
-    // Filter by Price
-    list = list.filter((p) => p.price >= priceRange[0] && p.price <= priceRange[1]);
+    // Filter by Price — only once the shopper actually moves the slider
+    if (priceTouched && !isImageSearch) {
+      list = list.filter((p) => Number(p.price || 0) >= priceRange[0] && Number(p.price || 0) <= priceRange[1]);
+    }
 
     // Sort
     if (sortBy === "price-asc") {
@@ -131,10 +162,11 @@ function SearchContent() {
     }
 
     return list;
-  }, [products, categoryParam, subcategoryParam, query, isImageSearch, imageResults, priceRange, sortBy, availabilityFilter]);
+  }, [products, categoryParam, subcategoryParam, query, isImageSearch, imageResults, priceRange, priceTouched, sortBy, availabilityFilter]);
 
   const clearFilters = () => {
-    setPriceRange([100, 100000]);
+    setPriceRange([0, 100000]);
+    setPriceTouched(false);
     setSortBy("default");
     setAvailabilityFilter("all");
     if (categoryParam || subcategoryParam) router.push('/search');
@@ -213,9 +245,9 @@ function SearchContent() {
                   <h3 className="font-bold text-[#2B1A24] mb-4 text-sm uppercase tracking-wider">Price Range</h3>
                   <div className="space-y-4">
                     <input 
-                      type="range" min="100" max="100000" step="100"
+                      type="range" min="0" max="100000" step="100"
                       value={priceRange[1]}
-                      onChange={(e) => setPriceRange([priceRange[0], parseInt(e.target.value)])}
+                      onChange={(e) => updatePrice([priceRange[0], parseInt(e.target.value)])}
                       className="w-full accent-[#E8546B] cursor-pointer"
                     />
                     <div className="flex items-center justify-between text-sm font-bold text-[#2B1A24]">
@@ -299,7 +331,7 @@ function SearchContent() {
 
               <div>
                 <h4 className="font-bold text-[#2B1A24] mb-3 text-sm uppercase">Price Range</h4>
-                <input type="range" min="100" max="100000" step="100" value={priceRange[1]} onChange={(e) => setPriceRange([priceRange[0], parseInt(e.target.value)])} className="w-full accent-[#E8546B] cursor-pointer" />
+                <input type="range" min="0" max="100000" step="100" value={priceRange[1]} onChange={(e) => updatePrice([priceRange[0], parseInt(e.target.value)])} className="w-full accent-[#E8546B] cursor-pointer" />
                 <div className="flex items-center justify-between text-sm font-bold text-[#2B1A24] mt-3">
                   <span className="bg-[#FFF6F6] px-2 py-1 rounded">৳{priceRange[0]}</span>
                   <span>-</span>
