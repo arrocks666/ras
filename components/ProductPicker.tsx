@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { formatBDT } from "@/lib/adminOrders";
-import { imgSrc } from "@/lib/img";
+import { imgSrc, imgProxyPath } from "@/lib/img";
 import {
   createCatalogProduct,
   loadCatalog,
@@ -20,7 +20,7 @@ function Thumb({ src }: { src: string }) {
   if (!src || tried > 1) {
     return <span className="text-base">📦</span>;
   }
-  const url = tried === 0 ? imgSrc(src) : `/api/img?u=${encodeURIComponent(src)}`;
+  const url = tried === 0 ? imgSrc(src) : imgProxyPath(src);
   return (
     <img
       src={url}

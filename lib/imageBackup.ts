@@ -1,6 +1,8 @@
 // lib/imageBackup.ts
 "use client";
 
+import { imgProxyPath } from "./img";
+
 export const MAX_ORDER_ITEMS = 20;
 
 // Total characters of image data we allow in one order document.
@@ -144,8 +146,8 @@ export async function shrinkDataUrl(dataUrl: string, maxChars: number): Promise<
 
 /**
  * Turns a product picture URL (Alibaba / 1688 / imgbb / any) into a
- * compressed inline JPEG. Uses our /api/img proxy first so the browser
- * can always read the pixels (no CORS taint).
+ * compressed inline JPEG. Uses our path-based /api/img/<hex> proxy first so
+ * the browser can always read the pixels and every image has a unique URL.
  */
 export async function backupFromUrl(url: string, maxChars = MAX_ONE_IMAGE): Promise<string> {
   if (!url) return "";
@@ -156,12 +158,12 @@ export async function backupFromUrl(url: string, maxChars = MAX_ONE_IMAGE): Prom
       return await compressImage(img, maxChars);
     }
 
-    // Choose a same-origin URL: our proxy handles Alibaba CDNs and imgbb.
+    // Choose a same-origin URL: our proxy handles any remote host safely.
     let fetchUrl = url;
     try {
       const parsed = new URL(url, window.location.origin);
       if (parsed.origin !== window.location.origin) {
-        fetchUrl = `/api/img?u=${encodeURIComponent(parsed.toString())}`;
+        fetchUrl = imgProxyPath(parsed.toString());
       }
     } catch {
       // keep original

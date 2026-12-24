@@ -1,12 +1,13 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { ClipboardEvent, FormEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { formatBDT } from "@/lib/adminOrders";
 import { imgSrc } from "@/lib/img";
 import { loadSettings } from "@/lib/firestoreSettings";
 import { useAuth } from "@/lib/AuthContext";
+import { backupFromFile } from "@/lib/imageBackup";
 import AssistantAvatar from "@/components/AssistantAvatar";
 
 type WidgetProduct = {
@@ -22,6 +23,7 @@ type Msg = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  image?: string;
   products?: WidgetProduct[];
 };
 
@@ -29,10 +31,10 @@ const WELCOME: Msg = {
   id: "welcome",
   role: "assistant",
   content:
-    "Hi! 👋 I'm RA's Assistant — your AI shopping helper at Ratri's Artistry. Ask me about products, prices, delivery, COD or your order — English, বাংলা or Banglish, যেভাবে খুশি!",
+    "Hi! 👋 I'm RA's Assistant — your AI shopping helper at Ratri's Artistry. Ask me about products, prices, delivery, COD or your order — or send me a photo of any product and I'll find it in our store 📷. English, বাংলা or Banglish, যেভাবে খুশি!",
 };
 
-const QUICK_CHIPS = ["Delivery charge?", "COD available?", "Track my order", "Best perfume?"];
+const QUICK_CHIPS = ["📷 Send photo", "Delivery charge?", "COD available?", "Track my order", "Best perfume?"];
 
 export const OPEN_ASSISTANT_EVENT = "open-assistant-chat";
 
@@ -41,8 +43,11 @@ export default function ChatWidget() {
   const [messages, setMessages] = useState<Msg[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [pendingImage, setPendingImage] = useState("");
+  const [preparingImage, setPreparingImage] = useState(false);
   const [whatsapp, setWhatsapp] = useState("8801879129735");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const idRef = useRef(0);
   const sessionRef = useRef<string>("");
   const { user } = useAuth();
@@ -90,19 +95,56 @@ export default function ChatWidget() {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, loading, open]);
+  }, [messages, loading, open, pendingImage]);
+
+  const handleImageFile = async (file: File) => {
+    if (!file.type.startsWith("image/")) return;
+    if (file.size > 10 * 1024 * 1024) {
+      alert("Image must be under 10 MB.");
+      return;
+    }
+    setPreparingImage(true);
+    try {
+      // Compresses to a JPEG data URL (≤ ~220k chars) that the server can analyse.
+      const dataUrl = await backupFromFile(file, 220_000);
+      if (dataUrl) setPendingImage(dataUrl);
+    } catch {
+      // ignore — user can try another photo
+    } finally {
+      setPreparingImage(false);
+    }
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          handleImageFile(file);
+          break;
+        }
+      }
+    }
+  };
 
   const send = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
-    if (!text || loading) return;
+    const imageData = pendingImage || undefined;
+    if ((!text && !imageData) || loading) return;
 
-    const userMsg: Msg = { id: nextId(), role: "user", content: text };
+    const userMsg: Msg = { id: nextId(), role: "user", content: text, image: imageData };
     const history = [...messages, userMsg]
       .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => ({ role: m.role, content: m.content }));
+      .map((m) => ({ role: m.role, content: m.content || (m.image ? "[Photo]" : "") }))
+      .filter((m) => m.content);
 
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
+    setPendingImage("");
     setLoading(true);
 
     try {
@@ -119,6 +161,7 @@ export default function ChatWidget() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           messages: history,
+          image: imageData,
           sessionId: sessionRef.current || undefined,
           idToken,
           page: typeof window !== "undefined" ? window.location.pathname : "",
@@ -160,6 +203,7 @@ export default function ChatWidget() {
       className="fixed bottom-2 left-2 right-2 z-[95] flex h-[min(620px,calc(100dvh-5.5rem))] flex-col overflow-hidden rounded-2xl border border-[#FAD4DD] bg-white shadow-2xl sm:bottom-6 sm:left-auto sm:right-6 sm:h-[560px] sm:w-[380px]"
       role="dialog"
       aria-label="RA's Assistant chat"
+      onPaste={onPaste}
     >
       {/* Header */}
       <div className="flex items-center gap-3 border-b border-[#FAD4DD] bg-gradient-to-r from-[#FFF1F5] to-white px-4 py-3">
@@ -205,6 +249,13 @@ export default function ChatWidget() {
                   : "rounded-bl-sm border border-[#FAD4DD] bg-white text-[#2B1A24]"
               }`}
             >
+              {m.image && (
+                <img
+                  src={m.image}
+                  alt="Sent photo"
+                  className="mb-2 max-h-48 w-full rounded-xl object-cover"
+                />
+              )}
               {m.content}
             </div>
 
@@ -257,7 +308,7 @@ export default function ChatWidget() {
           <button
             key={chip}
             type="button"
-            onClick={() => send(chip)}
+            onClick={() => (chip === "📷 Send photo" ? fileRef.current?.click() : send(chip))}
             disabled={loading}
             className="shrink-0 rounded-full border border-[#FAD4DD] bg-[#FFF6F6] px-3 py-1.5 text-[11px] font-semibold text-[#6B5558] transition hover:border-[#E8546B] hover:text-[#E8546B] disabled:opacity-50"
           >
@@ -266,18 +317,65 @@ export default function ChatWidget() {
         ))}
       </div>
 
+      {/* Photo preview */}
+      {pendingImage && (
+        <div className="flex items-center gap-2 border-t border-[#FAD4DD] bg-white px-3 py-2">
+          <img
+            src={pendingImage}
+            alt=""
+            className="h-14 w-14 rounded-lg border border-[#FAD4DD] object-cover"
+          />
+          <span className="text-[11px] font-medium text-[#6B5558]">
+            Photo attached — ask anything or press Send
+          </span>
+          <button
+            type="button"
+            onClick={() => setPendingImage("")}
+            aria-label="Remove photo"
+            className="ml-auto flex h-6 w-6 items-center justify-center rounded-full bg-[#FFF6F6] text-xs text-[#A88F92] hover:text-[#E8546B]"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Input */}
       <form onSubmit={onSubmit} className="flex items-center gap-2 border-t border-[#FAD4DD] bg-white p-3">
         <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) handleImageFile(f);
+            e.target.value = "";
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          disabled={loading || preparingImage}
+          aria-label="Send a photo"
+          title="Send a photo"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#FAD4DD] bg-[#FFF6F6] text-lg text-[#E8546B] transition hover:border-[#E8546B] disabled:opacity-40"
+        >
+          {preparingImage ? (
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#E8546B] border-t-transparent" />
+          ) : (
+            "📷"
+          )}
+        </button>
+        <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Type your question…"
+          placeholder="Type your question… or paste a photo"
           disabled={loading}
           className="min-w-0 flex-1 rounded-xl border border-[#FAD4DD] bg-[#FFF6F6] px-3 py-2.5 text-sm focus:border-[#E8546B] focus:outline-none disabled:opacity-60"
         />
         <button
           type="submit"
-          disabled={loading || !input.trim()}
+          disabled={loading || (!input.trim() && !pendingImage)}
           className="rounded-xl bg-[#E8546B] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#d1475e] disabled:opacity-40"
         >
           Send
@@ -285,7 +383,7 @@ export default function ChatWidget() {
       </form>
 
       <p className="border-t border-[#FAD4DD]/60 bg-white px-3 py-1.5 text-center text-[9px] text-[#A88F92]">
-        AI assistant · for exact confirmation, message us on WhatsApp
+        AI assistant · photos are matched automatically · for exact confirmation, message us on WhatsApp
       </p>
     </div>,
     document.body

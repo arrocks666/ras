@@ -61,7 +61,8 @@ export async function generateInvoice(
         ? `<div class="variant">${escapeHtml(item.variant)}</div>`
         : "";
 
-      const imageSrc = item.imageThumb || item.image;
+      const imageSrc = item.imageThumb || item.image || (item as { imageUrl?: string }).imageUrl;
+
       const image = imageSrc
         ? `<img class="product-image"
             src="${escapeHtml(imgSrc(imageSrc))}"

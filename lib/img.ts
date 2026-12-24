@@ -35,6 +35,35 @@ function encodeKey(url: string): string {
 }
 
 /**
+ * Unique path-based proxy URL: /api/img/<hex>.
+ * The image URL lives in the PATH, so every image gets its own cache entry.
+ * data:, blob: and local paths are returned untouched.
+ */
+export function imgProxyPath(url?: string | null): string {
+  if (!url) return "";
+  const raw = String(url).trim();
+  if (!raw) return "";
+
+  const normalized = raw.startsWith("//") ? "https:" + raw : raw;
+  if (
+    normalized.startsWith("/") ||
+    normalized.startsWith("data:") ||
+    normalized.startsWith("blob:")
+  ) {
+    return normalized;
+  }
+
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return normalized;
+    if (parsed.protocol === "http:") parsed.protocol = "https:";
+    return `/api/img/${encodeKey(parsed.toString())}`;
+  } catch {
+    return normalized;
+  }
+}
+
+/**
  * Returns a browser-safe src for any product image.
  * - local paths, data: and blob: URLs are returned untouched
  * - hotlink-protected Chinese hosts are routed through /api/img/<hex>

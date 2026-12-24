@@ -13,6 +13,7 @@ import {
   recordChatTurn,
   resolveChatUser,
 } from "@/lib/chatLog";
+import { analyzeProductImage, visionConfigured } from "@/lib/chatVision";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -22,20 +23,23 @@ const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || "deepseek-chat";
 
 type IncomingMessage = { role: "user" | "assistant"; content: string };
 
-const rateMap = new Map<string, number[]>();
-const RATE_LIMIT = 20; // messages per IP per minute
 const RATE_WINDOW_MS = 60_000;
+const RATE_LIMIT = 20; // text messages per IP per minute
+const IMAGE_RATE_LIMIT = 6; // photo searches per IP per minute
 
-function allowRate(ip: string): boolean {
+const rateMap = new Map<string, number[]>();
+const imageRateMap = new Map<string, number[]>();
+
+function allowFrom(map: Map<string, number[]>, ip: string, limit: number): boolean {
   const now = Date.now();
-  const list = (rateMap.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
-  if (list.length >= RATE_LIMIT) {
-    rateMap.set(ip, list);
+  const list = (map.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
+  if (list.length >= limit) {
+    map.set(ip, list);
     return false;
   }
   list.push(now);
-  rateMap.set(ip, list);
-  if (rateMap.size > 2000) rateMap.clear();
+  map.set(ip, list);
+  if (map.size > 2000) map.clear();
   return true;
 }
 
@@ -46,7 +50,7 @@ function dedupeProducts(list: ChatProduct[]): ChatProduct[] {
     if (!p?.id || seen.has(p.id)) continue;
     seen.add(p.id);
     out.push(p);
-    if (out.length >= 4) break;
+    if (out.length >= 6) break;
   }
   return out;
 }
@@ -54,10 +58,7 @@ function dedupeProducts(list: ChatProduct[]): ChatProduct[] {
 function cleanSessionId(value: unknown, fallbackSeed: string): string {
   const raw = typeof value === "string" ? value.trim() : "";
   if (/^[A-Za-z0-9_-]{8,64}$/.test(raw)) return raw;
-  return (
-    "s_" +
-    createHash("sha1").update(fallbackSeed).digest("hex").slice(0, 24)
-  );
+  return "s_" + createHash("sha1").update(fallbackSeed).digest("hex").slice(0, 24);
 }
 
 export async function POST(req: Request) {
@@ -71,42 +72,153 @@ export async function POST(req: Request) {
       );
     }
 
+    const body = await req.json().catch(() => ({}));
+
     const client = getClientInfo(req);
     const ip = client.ip;
-    if (!allowRate(ip)) {
-      return NextResponse.json({ error: "Too many messages. Please wait a minute and try again." }, { status: 429 });
+    if (!allowFrom(rateMap, ip, RATE_LIMIT)) {
+      return NextResponse.json(
+        { error: "Too many messages. Please wait a minute and try again." },
+        { status: 429 }
+      );
     }
 
-    const body = await req.json().catch(() => ({}));
+    const rawImage = typeof body?.image === "string" ? body.image.trim() : "";
+    const image = rawImage.startsWith("data:image/") ? rawImage : "";
+    if (image && image.length > 2_500_000) {
+      return NextResponse.json(
+        { error: "Photo is too large. Please choose a smaller image." },
+        { status: 413 }
+      );
+    }
+    if (image && !allowFrom(imageRateMap, ip, IMAGE_RATE_LIMIT)) {
+      return NextResponse.json(
+        { error: "Too many photo searches. Please wait a minute and try again." },
+        { status: 429 }
+      );
+    }
+
+    const photoNote = "(customer sent a photo of a product)";
     const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
     const safeMessages: IncomingMessage[] = rawMessages
       .filter(
         (m: any) =>
           m &&
           (m.role === "user" || m.role === "assistant") &&
-          typeof m.content === "string" &&
-          m.content.trim()
+          typeof m.content === "string"
       )
       .slice(-12)
-      .map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }));
+      .map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }))
+      .filter((m: IncomingMessage) => m.content.trim() || m.role === "user");
 
     const lastUserMessage = [...safeMessages].reverse().find((m) => m.role === "user");
-    if (!lastUserMessage) {
+    if (!lastUserMessage || (!lastUserMessage.content.trim() && !image)) {
       return NextResponse.json({ error: "No message provided" }, { status: 400 });
     }
+    if (!lastUserMessage.content.trim()) lastUserMessage.content = photoNote;
 
-    const sessionId = cleanSessionId(
-      body?.sessionId,
-      `${ip}|${client.userAgent}`
-    );
+    const sessionId = cleanSessionId(body?.sessionId, `${ip}|${client.userAgent}`);
     const page = typeof body?.page === "string" ? body.page.slice(0, 200) : "";
     const chatUser = await resolveChatUser(body?.idToken);
 
     const settings = await loadStoreSettingsForChat();
-    const systemPrompt = buildSystemPrompt(settings);
+    let systemPrompt = buildSystemPrompt(settings);
+    const collectedProducts: ChatProduct[] = [];
+
+    const finish = async (reply: string, products: ChatProduct[]) => {
+      const finalProducts = dedupeProducts(products);
+      const logText = image
+        ? `[Photo] ${lastUserMessage.content === photoNote ? "" : lastUserMessage.content}`.trim()
+        : lastUserMessage.content;
+      await recordChatTurn({
+        sessionId,
+        page,
+        user: chatUser,
+        userMessage: logText,
+        assistantMessage: reply,
+        productIds: finalProducts.map((p) => p.id),
+        client,
+      });
+      return NextResponse.json({ reply, products: finalProducts });
+    };
+
+    if (image) {
+      if (!visionConfigured()) {
+        return finish(
+          "Sorry, I can't view photos right now. Please type the product name or message us on WhatsApp for quick help.",
+          []
+        );
+      }
+
+      const vision = await analyzeProductImage(image);
+      if (!vision) {
+        return finish(
+          "Sorry, I couldn't read this photo clearly. Please try another photo or type the product name — or message us on WhatsApp for quick help.",
+          []
+        );
+      }
+
+      const matched: ChatProduct[] = [];
+      if (vision.is_product) {
+        const tryQuery = async (q: string) => {
+          const query = q.trim();
+          if (!query) return;
+          const out = await runChatTool("search_products", { query, max_results: 6 });
+          for (const p of out.products || []) {
+            if (!matched.find((x) => x.id === p.id)) matched.push(p);
+          }
+        };
+
+        const joined = [vision.product_type, ...vision.keywords].filter(Boolean).join(" ");
+        await tryQuery(joined);
+        if (matched.length === 0) await tryQuery(vision.product_type);
+        if (matched.length === 0) {
+          for (const k of vision.keywords.slice(0, 5)) {
+            await tryQuery(k);
+            if (matched.length > 0) break;
+          }
+        }
+      }
+
+      collectedProducts.push(...matched.slice(0, 6));
+
+      const whatsapp =
+        settings.whatsappNumber || settings.whatsappChatNumber || "8801879129735";
+
+      systemPrompt += `
+
+=== CUSTOMER SENT A PHOTO (this message) ===
+Vision analysis of the photo:
+- Product recognised: ${vision.is_product ? "yes" : "no (not a clear product photo)"}
+- Product type: ${vision.product_type || "unknown"}
+- Description: ${vision.description || ""}
+- Search keywords: ${vision.keywords.join(", ") || "-"}
+- Colours: ${vision.colors.join(", ") || "-"}
+- Confidence: ${Math.round((vision.confidence || 0) * 100)}%
+
+Store products found by searching the catalog with those keywords (${matched.length}):
+${
+  matched.length
+    ? JSON.stringify(
+        matched.slice(0, 6).map((p) => ({
+          id: p.id,
+          title: p.title,
+          price: p.price,
+          inStock: p.inStock,
+          url: `/product/${p.id}`,
+        }))
+      )
+    : "(none)"
+}
+
+RULES FOR THIS REPLY:
+- If products were found above: say you found matching product(s) in the store and mention up to 3 with their real title and price. Product cards are shown to the customer automatically.
+- If no products were found: say politely that this product is not available in our store right now, and invite them to contact us on WhatsApp (${whatsapp}) to order it or ask for similar items.
+- If the photo is not a clear product photo: say you couldn't identify a product clearly and ask for a clearer photo or the product name.
+- Mirror the customer's language (Bangla script / Banglish / English). If they sent only a photo, a short English or Bangla reply is fine. Never invent products or prices.`;
+    }
 
     const apiMessages: any[] = [{ role: "system", content: systemPrompt }, ...safeMessages];
-    const collectedProducts: ChatProduct[] = [];
     let finalReply = "";
 
     for (let round = 0; round < 4; round++) {
@@ -171,20 +283,7 @@ export async function POST(req: Request) {
         "Sorry, I'm having trouble with that question. Please message us on WhatsApp and our team will help you right away.";
     }
 
-    const products = dedupeProducts(collectedProducts);
-
-    // Save the conversation so the Control Room can review it.
-    await recordChatTurn({
-      sessionId,
-      page,
-      user: chatUser,
-      userMessage: lastUserMessage.content,
-      assistantMessage: finalReply,
-      productIds: products.map((p) => p.id),
-      client,
-    });
-
-    return NextResponse.json({ reply: finalReply, products });
+    return finish(finalReply, collectedProducts);
   } catch (err: any) {
     console.error("[chat] route error:", err);
     return NextResponse.json(

@@ -1,8 +1,7 @@
 // app/api/img/route.ts
-// Public image proxy for Chinese product pictures (1688 / alicdn / taobao / alibaba)
-// and imgbb. Those CDNs refuse requests whose Referer is not 1688, so a browser can
-// never load the file directly. We fetch it server-side, validate it, and stream
-// the bytes back from our own origin with a long cache header.
+// Legacy ?u=<url> proxy. Kept only for old links; it is NOT cached, because
+// Netlify's CDN keys cache entries by path only — caching this route would
+// serve one image for every URL. New code uses /api/img/<hex> instead.
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -118,8 +117,9 @@ export async function GET(req: Request) {
     headers: {
       "Content-Type": contentType,
       "Content-Length": String(buffer.byteLength),
-      "Cache-Control":
-        "public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=604800, immutable",
+      "Cache-Control": "private, no-store",
+      "CDN-Cache-Control": "no-store",
+      "Netlify-CDN-Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
     },
   });

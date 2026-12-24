@@ -14,6 +14,8 @@ const ALLOWED_HOSTS = [
   "tmall.com",
   "alibaba.com",
   "aliexpress.com",
+  "ibb.co",
+  "imgbb.com",
 ];
 
 const MAX_BYTES = 8 * 1024 * 1024;
