@@ -109,7 +109,7 @@ export default function ChatWidget() {
       const dataUrl = await backupFromFile(file, 220_000);
       if (dataUrl) setPendingImage(dataUrl);
     } catch {
-      // ignore — user can try another photo
+      // ignore
     } finally {
       setPreparingImage(false);
     }
@@ -170,13 +170,65 @@ export default function ChatWidget() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || "Chat unavailable");
 
-      const replyMsg: Msg = {
-        id: nextId(),
-        role: "assistant",
-        content: data.reply || "Sorry, I couldn't answer that.",
-        products: Array.isArray(data.products) ? data.products : [],
-      };
-      setMessages((prev) => [...prev, replyMsg]);
+      if (data?.lens?.runId && data?.lens?.datasetId) {
+        // Google Lens is searching in the background (takes ~20–30s).
+        const pendingId = nextId();
+        setMessages((prev) => [
+          ...prev,
+          { id: pendingId, role: "assistant", content: data.reply || "🔎 Checking Google Lens…" },
+        ]);
+
+        let finalMsg: Msg | null = null;
+        for (let attempt = 0; attempt < 16; attempt++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          try {
+            const r2 = await fetch("/api/chat/lens", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                runId: data.lens.runId,
+                datasetId: data.lens.datasetId,
+                preorderId: data.preorderId,
+                messages: history,
+                sessionId: sessionRef.current || undefined,
+                idToken,
+                page: typeof window !== "undefined" ? window.location.pathname : "",
+              }),
+            });
+            const d2 = await r2.json().catch(() => ({}));
+            if (!r2.ok) continue;
+            if (d2?.status === "pending") continue;
+            finalMsg = {
+              id: pendingId,
+              role: "assistant",
+              content:
+                d2.reply ||
+                "Sorry, I couldn't find this product in our store. Please message us on WhatsApp for quick help.",
+              products: Array.isArray(d2.products) ? d2.products : [],
+            };
+            break;
+          } catch {
+            // keep polling
+          }
+        }
+        if (!finalMsg) {
+          finalMsg = {
+            id: pendingId,
+            role: "assistant",
+            content:
+              "Sorry, the photo search is taking too long. Please message us on WhatsApp for quick help with this product.",
+          };
+        }
+        setMessages((prev) => prev.map((m) => (m.id === pendingId ? finalMsg! : m)));
+      } else {
+        const replyMsg: Msg = {
+          id: nextId(),
+          role: "assistant",
+          content: data.reply || "Sorry, I couldn't answer that.",
+          products: Array.isArray(data.products) ? data.products : [],
+        };
+        setMessages((prev) => [...prev, replyMsg]);
+      }
     } catch (err: any) {
       setMessages((prev) => [
         ...prev,

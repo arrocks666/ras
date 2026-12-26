@@ -14,6 +14,8 @@ import {
   resolveChatUser,
 } from "@/lib/chatLog";
 import { analyzeProductImage, visionConfigured } from "@/lib/chatVision";
+import { getPublicOrigin, saveTempChatImage, startLensRun } from "@/lib/chatLens";
+import { recordPreorderRequest } from "@/lib/chatPreorder";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -124,23 +126,29 @@ export async function POST(req: Request) {
     const settings = await loadStoreSettingsForChat();
     let systemPrompt = buildSystemPrompt(settings);
     const collectedProducts: ChatProduct[] = [];
+    let preorderPending: { productType: string; description: string; keywords: string[] } | null = null;
 
-    const finish = async (reply: string, products: ChatProduct[]) => {
+    const finish = async (reply: string, products: ChatProduct[], log = true) => {
       const finalProducts = dedupeProducts(products);
-      const logText = image
-        ? `[Photo] ${lastUserMessage.content === photoNote ? "" : lastUserMessage.content}`.trim()
-        : lastUserMessage.content;
-      await recordChatTurn({
-        sessionId,
-        page,
-        user: chatUser,
-        userMessage: logText,
-        assistantMessage: reply,
-        productIds: finalProducts.map((p) => p.id),
-        client,
-      });
+      if (log) {
+        const logText = image
+          ? `[Photo] ${lastUserMessage.content === photoNote ? "" : lastUserMessage.content}`.trim()
+          : lastUserMessage.content;
+        await recordChatTurn({
+          sessionId,
+          page,
+          user: chatUser,
+          userMessage: logText,
+          assistantMessage: reply,
+          productIds: finalProducts.map((p) => p.id),
+          client,
+        });
+      }
       return NextResponse.json({ reply, products: finalProducts });
     };
+
+    const whatsapp =
+      settings.whatsappNumber || settings.whatsappChatNumber || "8801879129735";
 
     if (image) {
       if (!visionConfigured()) {
@@ -182,8 +190,38 @@ export async function POST(req: Request) {
 
       collectedProducts.push(...matched.slice(0, 6));
 
-      const whatsapp =
-        settings.whatsappNumber || settings.whatsappChatNumber || "8801879129735";
+      // Nothing matched locally → ask Google Lens (async) before saying "not available".
+      if (matched.length === 0 && vision.is_product) {
+        const origin = getPublicOrigin(req);
+        if (origin && !/^https?:\/\/(localhost|127\.|\[::1\])/i.test(origin)) {
+          const imageId = await saveTempChatImage(image);
+          const lens = imageId
+            ? await startLensRun(`${origin}/api/chat/img/${imageId}`)
+            : null;
+          if (lens) {
+            const preorderId = await recordPreorderRequest({
+              productName: vision.product_type,
+              description: vision.description,
+              keywords: vision.keywords,
+              image,
+              sessionId,
+              page,
+              user: chatUser,
+            });
+            return NextResponse.json({
+              reply: "🔎 One moment — I'm checking Google Lens to find this product for you…",
+              products: [],
+              lens,
+              preorderId: preorderId || undefined,
+            });
+          }
+        }
+        preorderPending = {
+          productType: vision.product_type,
+          description: vision.description,
+          keywords: vision.keywords,
+        };
+      }
 
       systemPrompt += `
 
@@ -213,7 +251,7 @@ ${
 
 RULES FOR THIS REPLY:
 - If products were found above: say you found matching product(s) in the store and mention up to 3 with their real title and price. Product cards are shown to the customer automatically.
-- If no products were found: say politely that this product is not available in our store right now, and invite them to contact us on WhatsApp (${whatsapp}) to order it or ask for similar items.
+- If no products were found: say politely that this product is not in our store right now — but we CAN PRE-ORDER / IMPORT it specially from China for the customer. Ask them to message us on WhatsApp (${whatsapp}) with the photo to confirm the pre-order.
 - If the photo is not a clear product photo: say you couldn't identify a product clearly and ask for a clearer photo or the product name.
 - Mirror the customer's language (Bangla script / Banglish / English). If they sent only a photo, a short English or Bangla reply is fine. Never invent products or prices.`;
     }
@@ -281,6 +319,18 @@ RULES FOR THIS REPLY:
     if (!finalReply) {
       finalReply =
         "Sorry, I'm having trouble with that question. Please message us on WhatsApp and our team will help you right away.";
+    }
+
+    if (preorderPending) {
+      await recordPreorderRequest({
+        productName: preorderPending.productType,
+        description: preorderPending.description,
+        keywords: preorderPending.keywords,
+        image,
+        sessionId,
+        page,
+        user: chatUser,
+      });
     }
 
     return finish(finalReply, collectedProducts);
